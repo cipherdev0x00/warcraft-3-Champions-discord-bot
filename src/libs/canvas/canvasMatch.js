@@ -174,13 +174,12 @@ const canvasMatch = (stats) => {
     330
   );
  
-  ctx.drawImage(
-    herosImages[stats.match.mapName.replaceAll(" ", "")],
-    canvas.width / 2 - 180 / 2,
-    180,
-    180,
-    180
-  );
+  // New maps may have no image yet, or it may have failed to load: skip it
+  // instead of crashing the whole command.
+  const mapImage = herosImages[stats.match.mapName.replaceAll(" ", "")];
+  if (mapImage instanceof Canvas.Image) {
+    ctx.drawImage(mapImage, canvas.width / 2 - 180 / 2, 180, 180, 180);
+  }
  
   ctx.font = "30px Arial";
   ctx.fillStyle = "#fff";
