@@ -1,11 +1,11 @@
 const { SlashCommandBuilder } = require("discord.js");
 const { execute } = require("./help");
-const { getScore } = require("../services");
+const { getScore, resolveBattleTag } = require("../services");
 const getScoreOfMatches = require("../libs/getScoreOfMatches");
 const canvasScore = require("../libs/canvas/canvasScore");
 const { ActionRowBuilder } = require("discord.js");
 const { StringSelectMenuBuilder } = require("discord.js");
-const { RACES } = require("../libs/helper");
+const { RACES, EUROPE_SERVER, playerNotFoundMessage } = require("../libs/helper");
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -26,24 +26,41 @@ module.exports = {
         .setRequired(true)
     ),
   async execute(interaction) {
-    const player1 = interaction?.options?.getString("first_battletag");
-    const player2 = interaction?.options?.getString("second_battletag");
+    const typed1 = interaction?.options?.getString("first_battletag");
+    const typed2 = interaction?.options?.getString("second_battletag");
+    const [resolved1, resolved2] = await Promise.all([
+      resolveBattleTag(typed1),
+      resolveBattleTag(typed2),
+    ]);
 
-    const matches = await getScore(
-      player1.replace("#", "%23"),
-      player2.replace("#", "%23")
-    );
+    const notFound = [
+      [typed1, resolved1],
+      [typed2, resolved2],
+    ]
+      .filter(([, resolved]) => !resolved.battleTag)
+      .map(([typed, resolved]) => playerNotFoundMessage(typed, resolved.suggestions));
+    if (notFound.length > 0) {
+      return interaction.reply({ content: notFound.join("\n"), ephemeral: true });
+    }
+
+    const player1 = resolved1.battleTag;
+    const player2 = resolved2.battleTag;
+
+    // Searching past seasons can take longer than Discord's 3 second window.
+    await interaction.deferReply();
+
+    const matches = await getScore(player1, player2, EUROPE_SERVER);
 
     if (matches.matches.length === 0) {
-      return interaction.reply({
-        content: "stats not found",
+      return interaction.editReply({
+        content: `No 1v1 matches found between ${player1} and ${player2}.`,
       });
     }
     
     const score = getScoreOfMatches(
       matches.matches,
-      player1.replace(/%23/gi, "#"),
-      player2.replace(/%23/gi, "#")
+      player1,
+      player2
     );
     const image = await canvasScore(score);
 
@@ -57,7 +74,7 @@ module.exports = {
         })).slice(0,25))
     );
 
-    return interaction.reply({
+    return interaction.editReply({
       files: [image],
       components: [matchSelector]
     });

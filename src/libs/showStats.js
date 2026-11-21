@@ -8,7 +8,8 @@ const showStats = async (player, server) => {
 
 async function findStatsAndGamemode(playerName, gameMode, season = process.env.SEASON) {
   gameMode = Number(gameMode);
-  const gameModeStats = await getPlayerByName(playerName, season);
+  const response = await getPlayerByName(playerName, season);
+  const gameModeStats = Array.isArray(response) ? response : [];
   const stats = gameModeStats.filter((d) => d.gameMode === gameMode);
   const gameModes = gameModeStats.filter((d) => d.gameMode !== gameMode);
   

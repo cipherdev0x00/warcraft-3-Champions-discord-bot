@@ -1,4 +1,9 @@
-const { getPlayerByName, participatedInSeason } = require("../services");
+const {
+  getPlayerByName,
+  participatedInSeason,
+  resolveBattleTag,
+} = require("../services");
+const { playerNotFoundMessage } = require("../libs/helper");
 const {
   playerByName,
   atGamemodesEmbed,
@@ -31,6 +36,9 @@ const {
   FOUR_V_FOUR_AT_GAMEMODE_NAME,
   DIRECT_STRIKE_GAMEMODE_NAME,
   DIRECT_STRIKE_GAMEMODE,
+  RANDOM_HERO_GAMEMODE_NAME,
+  RANDOM_HERO_GAMEMODE,
+  EUROPE_SERVER,
 } = require("../libs/helper");
 
 module.exports = {
@@ -39,16 +47,9 @@ module.exports = {
     .setDescription("Shows player profile stats")
     .addStringOption((option) =>
       option
-        .setName("battletag")
-        .setDescription("The player's battletag")
-        .setAutocomplete(true)
-        .setRequired(true),
-    )
-    .addStringOption((option) =>
-      option
         .setName("gamemode")
         .setDescription("The game mode")
-        .setRequired(false)
+        .setRequired(true)
         .addChoices(
           { name: ONE_V_ONE_GAMEMODE_NAME, value: ONE_V_ONE_GAMEMODE },
           { name: TWO_V_TWO_GAMEMODE_NAME, value: TWO_V_TWO_GAMEMODE },
@@ -62,16 +63,36 @@ module.exports = {
           { name: FOUR_V_FOUR_LEGION_TD_NAME, value: FOUR_V_FOUR_LEGION_TD },
           { name: MINIDOTA_GAMEMODE_NAME, value: MINIDOTA_GAMEMODE },
           { name: DIRECT_STRIKE_GAMEMODE_NAME, value: DIRECT_STRIKE_GAMEMODE },
+          { name: RANDOM_HERO_GAMEMODE_NAME, value: RANDOM_HERO_GAMEMODE },
         ),
+    )
+    .addStringOption((option) =>
+      option
+        .setName("battletag")
+        .setDescription("The player's battletag or nickname")
+        .setAutocomplete(true)
+        .setRequired(true),
     ),
 
   async execute(interaction, battleTag, gameModeSelected, seasonSelected) {
     try {
-      let player = interaction?.options?.getString("battletag") || battleTag;
+      const typed = interaction?.options?.getString("battletag") || battleTag;
       const gameMode =
         interaction?.options?.getString("gamemode") ||
         gameModeSelected ||
         ONE_V_ONE_GAMEMODE;
+      const { battleTag: player, suggestions } = await resolveBattleTag(
+        typed,
+        EUROPE_SERVER,
+        gameMode,
+      );
+
+      if (!player) {
+        return interaction.reply({
+          content: playerNotFoundMessage(typed, suggestions),
+          ephemeral: true,
+        });
+      }
       let indexLeague = 2;
 
       const { stats, gameModeWithoutDuplicate: gameModes } =

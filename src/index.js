@@ -54,7 +54,7 @@ const {
 const eventsMessage = require("./events/message");
 const fs = require("fs");
 const path = require("path");
-const { EUROPE_SERVER } = require("./libs/helper");
+const { EUROPE_SERVER, ONE_V_ONE_GAMEMODE } = require("./libs/helper");
 
 const client = new Client({
   intents: [
@@ -173,7 +173,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
 
     try {
-      const players = await findW3CPlayer(focusedValue, EUROPE_SERVER);
+      // /stats asks for the game mode first, so search the ladder of that mode.
+      const gameMode =
+        interaction.commandName === "stats"
+          ? interaction.options.getString("gamemode") || ONE_V_ONE_GAMEMODE
+          : ONE_V_ONE_GAMEMODE;
+      const players = await findW3CPlayer(focusedValue, EUROPE_SERVER, gameMode);
       const choices = players
         .map((player) => {
           return {

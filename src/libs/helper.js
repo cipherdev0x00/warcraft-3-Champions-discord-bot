@@ -65,6 +65,13 @@ function helperBattleTag(player) {
   return `${playerNameEncode}%${str[1]}`;
 }
 
+function playerNotFoundMessage(typed, suggestions = []) {
+  const hint = suggestions.length
+    ? `\nDid you mean: ${suggestions.map((bt) => `\`${bt}\``).join(", ")}?`
+    : "";
+  return `Player \`${typed}\` not found.${hint}`;
+}
+
 function displayWinrate(winrate) {
   const percentageFormat = new Intl.NumberFormat("en-US", {
     style: "percent",
@@ -76,6 +83,7 @@ function displayWinrate(winrate) {
 
 module.exports = {
   helperBattleTag,
+  playerNotFoundMessage,
   displayWinrate,
   EUROPE_SERVER,
   ONE_V_ONE_GAMEMODE,
@@ -98,6 +106,8 @@ module.exports = {
   MINIDOTA_AT_GAMEMODE,
   DIRECT_STRIKE_GAMEMODE,
   DIRECT_STRIKE_GAMEMODE_NAME,
+  RANDOM_HERO_GAMEMODE,
+  RANDOM_HERO_GAMEMODE_NAME,
   GAMEMODES,
   RACES
 };
