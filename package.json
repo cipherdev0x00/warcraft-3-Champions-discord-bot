@@ -11,7 +11,7 @@
     "node-fetch": "^3.3.2"
   },
   "engines": {
-    "node": "22.19"
+    "node": ">=26.13.1"
   },
   "devDependencies": {
     "dotenv": "^17.2.2",
@@ -31,5 +31,6 @@
   "bugs": {
     "url": "https://github.com/Edgar018/warcraft3-discord-bot/issues"
   },
-  "homepage": "https://github.com/Edgar018/warcraft3-discord-bot#readme"
+  "homepage": "https://github.com/Edgar018/warcraft3-discord-bot#readme",
+  "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0"
 }
