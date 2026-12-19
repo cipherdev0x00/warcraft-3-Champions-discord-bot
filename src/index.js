@@ -104,9 +104,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
     interaction.isAutocomplete()
   ) {
     const focusedValue = interaction.options.getFocused();
+    const searchName = focusedValue.split("#")[0].trim();
 
-    if (focusedValue.length < 3) {
-      return await interaction.respond([]);
+    if (searchName.length < 3) {
+      return await interaction.respond([]).catch(() => {});
     }
 
     try {
@@ -117,18 +118,22 @@ client.on(Events.InteractionCreate, async (interaction) => {
           : ONE_V_ONE_GAMEMODE;
       const players = await findW3CPlayer(focusedValue, EUROPE_SERVER, gameMode);
       const choices = players
-        .map((player) => {
-          return {
-            name: player.battleTag,
-            value: player.battleTag,
-          };
-        })
+        .map((player) => ({
+          name: player.battleTag,
+          value: player.battleTag,
+        }))
         .slice(0, 25);
 
       await interaction.respond(choices);
     } catch (error) {
-      console.log(error);
+      if (error?.code !== 10062) {
+        console.log(error);
+      }
+      if (!interaction.responded) {
+        await interaction.respond([]).catch(() => {});
+      }
     }
+    return;
   }
 
   if (interaction.isStringSelectMenu()) {

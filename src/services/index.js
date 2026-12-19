@@ -31,35 +31,105 @@ const getStats = async (player, server) => {
   return data;
 };
 
+const SEARCH_CACHE_TTL_MS = 60_000;
+const SEARCH_CACHE_MAX_SIZE = 200;
+const searchCache = new Map();
+const inFlightSearches = new Map();
+
+function getCachedSearch(cacheKey) {
+  const entry = searchCache.get(cacheKey);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    searchCache.delete(cacheKey);
+    return null;
+  }
+  return entry.data;
+}
+
+function setCachedSearch(cacheKey, data) {
+  if (searchCache.size >= SEARCH_CACHE_MAX_SIZE) {
+    const oldestKey = searchCache.keys().next().value;
+    searchCache.delete(oldestKey);
+  }
+  searchCache.set(cacheKey, {
+    data,
+    expiresAt: Date.now() + SEARCH_CACHE_TTL_MS,
+  });
+}
+
 // Battletags matching `query`, like the search box on w3champions.com.
 // With `gameMode` the API lists the players ranked in that mode first and then
 // everyone else (gameMode 0), so that order is kept. In AT modes an entry is a
 // whole team, so only the members whose name matches the query are kept.
 // The API rejects queries shorter than 3 characters.
-async function searchBattleTags(query, server = 20, gameMode = 1) {
-  const name = (query ?? "").trim().split("#")[0].trim();
+async function searchBattleTags(query, server = 20, gameMode = 1, timeoutMs = 5000) {
+  const cleaned = (query ?? "").trim().replace(/\s*#\s*/, "#");
+  const [rawName, rawTag] = cleaned.split("#");
+  const name = (rawName ?? "").trim();
+  const tag = (rawTag ?? "").trim();
   if (name.length < 3) return [];
 
-  const response = await fetch(
-    `https://statistic-service.w3champions.com/api/ladder/search?gateWay=${server}&searchFor=${encodeURIComponent(name)}&season=${process.env.SEASON}&gameMode=${gameMode}`,
-  );
-  if (!response.ok) return [];
-  const data = await response.json();
-  if (!Array.isArray(data)) return [];
+  const lowerName = name.toLowerCase();
+  const season = process.env.SEASON;
+  const cacheKey = `${server}|${gameMode}|${season}|${lowerName}`;
 
-  const ranked = data.filter((entry) => entry.gameMode !== 0);
-  const unranked = data.filter((entry) => entry.gameMode === 0);
+  let battleTags = getCachedSearch(cacheKey);
 
-  const battleTags = [...ranked, ...unranked]
-    .flatMap((entry) => entry.player?.playerIds ?? [])
-    .map((id) => id.battleTag)
-    .filter((bt) => bt && bt.toLowerCase().includes(name.toLowerCase()));
+  if (!battleTags) {
+    let request = inFlightSearches.get(cacheKey);
+    if (!request) {
+      request = (async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const response = await fetch(
+            `https://statistic-service.w3champions.com/api/ladder/search?gateWay=${server}&searchFor=${encodeURIComponent(name)}&season=${season}&gameMode=${gameMode}`,
+            { signal: controller.signal },
+          );
+          if (!response.ok) return [];
+          const data = await response.json();
+          if (!Array.isArray(data)) return [];
 
-  return [...new Set(battleTags)];
+          const ranked = data.filter((entry) => entry.gameMode !== 0);
+          const unranked = data.filter((entry) => entry.gameMode === 0);
+
+          const tags = [...ranked, ...unranked]
+            .flatMap((entry) => entry.player?.playerIds ?? [])
+            .map((id) => id.battleTag)
+            .filter((bt) => bt && bt.toLowerCase().includes(lowerName));
+
+          const unique = [...new Set(tags)];
+          setCachedSearch(cacheKey, unique);
+          return unique;
+        } catch (err) {
+          if (err.name !== "AbortError") {
+            console.log(`searchBattleTags failed for "${name}":`, err.message);
+          }
+          return [];
+        } finally {
+          clearTimeout(timer);
+          inFlightSearches.delete(cacheKey);
+        }
+      })();
+      inFlightSearches.set(cacheKey, request);
+    }
+    battleTags = await request;
+  }
+
+  if (tag) {
+    const lowerTag = tag.toLowerCase();
+    return battleTags.filter((bt) => {
+      const [btName, btNum] = bt.toLowerCase().split("#");
+      return btName.includes(lowerName) && btNum && btNum.startsWith(lowerTag);
+    });
+  }
+
+  return battleTags;
 }
 
 async function findW3CPlayer(player, server = 20, gameMode = 1) {
-  const battleTags = await searchBattleTags(player, server, gameMode);
+  // Autocomplete must respond within Discord's 3-second window.
+  const battleTags = await searchBattleTags(player, server, gameMode, 2200);
   return battleTags.map((battleTag) => ({ battleTag }));
 }
 
