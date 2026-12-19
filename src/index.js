@@ -1,32 +1,5 @@
 const express = require("express");
 const { findW3CPlayer } = require("./services");
-const {
-  ANY_HERO,
-  NO_HERO,
-  resolveHero,
-  searchHeroes,
-} = require("./libs/heroes");
-const {
-  PICK_PREVIOUS_FIRST,
-  isEmptySlot,
-} = require("./libs/lineup");
-
-const ALLY_OPTIONS = ["hero1", "hero2", "hero3"];
-const ENEMY_OPTIONS = ["enemy1", "enemy2", "enemy3"];
-const LINEUPS = [ALLY_OPTIONS, ENEMY_OPTIONS];
-
-const choiceLabel = (hero) =>
-  hero.race === ANY_HERO.race || hero.race === NO_HERO.race
-    ? hero.name
-    : `${hero.name} (${hero.race})`;
-
-const toChoice = (hero) => ({ name: choiceLabel(hero), value: hero.key });
-
-// Current value of an option, or null when it is empty.
-const readSlot = (interaction, name) => {
-  const value = interaction.options.getString(name);
-  return isEmptySlot(value) ? null : value;
-};
 
 const app = express();
 
@@ -117,48 +90,12 @@ client.on(Events.ClientReady, async () => {
 
 client.on(Events.InteractionCreate, async (interaction) => {
 
-    if (interaction.isAutocomplete() && interaction.commandName === "herostats") {
-    try {
-      const focused = interaction.options.getFocused(true);
-            const lineup = LINEUPS.find((names) => names.includes(focused.name));
-            if (!lineup) return await interaction.respond([]);
-      
-            const position = lineup.indexOf(focused.name);
-            const earlier = lineup
-              .slice(0, position)
-              .map((name) => readSlot(interaction, name));
-      
-            // Slots must be filled in order, so hint at the one that is missing.
-            const missing = earlier.indexOf(null);
-            if (missing !== -1) {
-              return await interaction.respond([
-                { name: `Pick ${lineup[missing]} first`, value: PICK_PREVIOUS_FIRST },
-              ]);
-            }
-      
-            // After a "No hero" slot the only possible value is "No hero" again.
-            if (earlier.some((value) => resolveHero(value) === NO_HERO)) {
-              return await interaction.respond([toChoice(NO_HERO)]);
-            }
-      
-            // A hero cannot be picked twice in the same lineup.
-            const alreadyPicked = lineup
-              .filter((name) => name !== focused.name)
-              .map((name) => readSlot(interaction, name))
-              .map((value) => (value === null ? null : resolveHero(value)))
-              .filter(Boolean)
-              .map((hero) => hero.key);
-      
-            const choices = searchHeroes(focused.value, {
-              exclude: alreadyPicked,
-              allowNone: position > 0,
-            }).map(toChoice);
-      
-            await interaction.respond(choices);
-    } catch (error) {
-      console.log(error);
-      return;
+  if (interaction.isAutocomplete() && interaction.commandName === "herostats") {
+    const herostatsCommand = client.commands.get("herostats");
+    if (herostatsCommand?.autocomplete) {
+      await herostatsCommand.autocomplete(interaction);
     }
+    return;
   }
 
   if (
@@ -195,24 +132,30 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 
   if (interaction.isStringSelectMenu()) {
-    if (interaction.customId.startsWith("stats_mode_")) {
-      const [unkwon, unkwn2, player] = interaction.customId.split("_");
-
-      const [gameModeSelected] = interaction.values[0].split("_");
-      
+    if (interaction.customId.startsWith("stats_mode|")) {
+      const [, player, activeSeason] = interaction.customId.split("|");
+      const gameModeSelected = interaction.values[0];
       const statsCommand = client.commands.get("stats");
 
-      statsCommand.execute(interaction, player, gameModeSelected);
+      statsCommand.execute(interaction, player, gameModeSelected, activeSeason);
       return;
     }
 
-    if(interaction.customId.startsWith("season_")) {
-      const [unkwon, player, gameModeSelected] = interaction.customId.split("_");
-      const [_, seasonSelected] = interaction.values[0].split("_");
-
+    if (interaction.customId.startsWith("stats_season|")) {
+      const [, player, gameModeSelected] = interaction.customId.split("|");
+      const seasonSelected = interaction.values[0];
       const statsCommand = client.commands.get("stats");
 
       statsCommand.execute(interaction, player, gameModeSelected, seasonSelected);
+      return;
+    }
+
+    if (interaction.customId.startsWith("score_season|")) {
+      const [, player1, player2] = interaction.customId.split("|");
+      const seasonSelected = interaction.values[0];
+      const scoreCommand = client.commands.get("score");
+
+      scoreCommand.execute(interaction, player1, player2, seasonSelected);
       return;
     }
 

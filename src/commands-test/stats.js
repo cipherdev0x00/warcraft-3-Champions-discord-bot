@@ -1,19 +1,14 @@
 const {
-  getPlayerByName,
-  participatedInSeason,
-  resolveBattleTag,
-} = require("../services");
-const { playerNotFoundMessage } = require("../libs/helper");
-const {
-  playerByName,
-  atGamemodesEmbed,
-  RestGamemodesEmbed,
-} = require("../libs/embed");
-const { OneVOneEmbed } = require("../libs/embed");
+  SlashCommandBuilder,
+  ActionRowBuilder,
+  StringSelectMenuBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+} = require("discord.js");
+const { participatedInSeason, resolveBattleTag } = require("../services");
+const { atGamemodesEmbed } = require("../libs/embed");
+const canvasStats = require("../libs/canvas/canvasStats");
 const { findStatsAndGamemode } = require("../libs/showStats");
-const { SlashCommandBuilder } = require("discord.js");
-const { ActionRowBuilder } = require("discord.js");
-const { StringSelectMenuBuilder } = require("discord.js");
 const {
   GAMEMODES,
   ONE_V_ONE_GAMEMODE_NAME,
@@ -30,7 +25,6 @@ const {
   FOUR_V_FOUR_LEGION_TD,
   MINIDOTA_GAMEMODE_NAME,
   MINIDOTA_GAMEMODE,
-  MINIDOTA_AT_GAMEMODE_NAME,
   MINIDOTA_AT_GAMEMODE,
   FOUR_V_FOUR_AT_GAMEMODE,
   FOUR_V_FOUR_AT_GAMEMODE_NAME,
@@ -39,7 +33,73 @@ const {
   RANDOM_HERO_GAMEMODE_NAME,
   RANDOM_HERO_GAMEMODE,
   EUROPE_SERVER,
+  playerNotFoundMessage,
 } = require("../libs/helper");
+
+const AT_MODES = new Set([
+  FOUR_V_FOUR_AT_GAMEMODE,
+  MINIDOTA_AT_GAMEMODE,
+  "6", // 2v2 AT
+  "1102", // Direct Strike AT
+]);
+
+function buildSeasonSelector(player, gameMode, activeSeason, seasons) {
+  const customId = `stats_season|${player}|${gameMode}`;
+  if (customId.length > 100) return null;
+
+  const ids = [
+    ...new Set(
+      (seasons || [])
+        .map((s) => (typeof s === "number" ? s : s?.id))
+        .filter(Number.isInteger),
+    ),
+  ]
+    .sort((a, b) => b - a)
+    .slice(0, 25);
+
+  if (ids.length <= 1) return null;
+
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(customId)
+      .setPlaceholder(`Season ${activeSeason}`)
+      .addOptions(
+        ids.map((id) => ({
+          label: `Season ${id}`,
+          value: String(id),
+          default: Number(activeSeason) === id,
+        })),
+      ),
+  );
+}
+
+function buildModeSelector(player, activeMode, activeSeason, otherModes) {
+  const customId = `stats_mode|${player}|${activeSeason}`;
+  if (customId.length > 100) return null;
+
+  const options = (otherModes || [])
+    .map((mode) => {
+      const id = mode?.gameMode?.toString();
+      if (!id) return null;
+      return {
+        label: GAMEMODES[id] || `Mode ${id}`,
+        value: id,
+      };
+    })
+    .filter(Boolean)
+    .slice(0, 25);
+
+  if (options.length === 0) return null;
+
+  const activeLabel = GAMEMODES[activeMode] || `Mode ${activeMode}`;
+
+  return new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(customId)
+      .setPlaceholder(`Switch mode (current: ${activeLabel})`)
+      .addOptions(options),
+  );
+}
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -72,90 +132,106 @@ module.exports = {
         .setDescription("The player's battletag or nickname")
         .setAutocomplete(true)
         .setRequired(true),
+    )
+    .addStringOption((option) =>
+      option
+        .setName("season")
+        .setDescription("Optional: season number (defaults to current season)")
+        .setRequired(false),
     ),
 
-  async execute(interaction, battleTag, gameModeSelected, seasonSelected) {
+  async execute(interaction, battleTagParam, gameModeParam, seasonParam) {
+    const isSelect = interaction.isStringSelectMenu();
+
     try {
-      const typed = interaction?.options?.getString("battletag") || battleTag;
-      const gameMode =
+      await interaction.deferReply();
+
+      const gameMode = String(
         interaction?.options?.getString("gamemode") ||
-        gameModeSelected ||
-        ONE_V_ONE_GAMEMODE;
-      const { battleTag: player, suggestions } = await resolveBattleTag(
-        typed,
-        EUROPE_SERVER,
-        gameMode,
+          gameModeParam ||
+          ONE_V_ONE_GAMEMODE,
       );
 
-      if (!player) {
-        return interaction.reply({
-          content: playerNotFoundMessage(typed, suggestions),
-          ephemeral: true,
-        });
-      }
-      let indexLeague = 2;
+      let player = battleTagParam;
+      let seasonInput = seasonParam;
 
-      const { stats, gameModeWithoutDuplicate: gameModes } =
-        await findStatsAndGamemode(player, gameMode, seasonSelected);
-      let embed = null;
+      if (!isSelect) {
+        const typed = interaction.options.getString("battletag");
+        seasonInput = interaction.options.getString("season");
+
+        const { battleTag: resolved, suggestions } = await resolveBattleTag(
+          typed,
+          EUROPE_SERVER,
+          gameMode,
+        );
+
+        if (!resolved) {
+          return interaction.editReply({
+            content: playerNotFoundMessage(typed, suggestions),
+          });
+        }
+        player = resolved;
+      }
+
+      let activeSeason = process.env.SEASON;
+      if (seasonInput !== null && seasonInput !== undefined && seasonInput !== "") {
+        const cleaned = String(seasonInput).trim();
+        if (!/^\d+$/.test(cleaned)) {
+          return interaction.editReply({
+            content: `Invalid season \`${seasonInput}\`. Please enter a season number.`,
+          });
+        }
+        activeSeason = cleaned;
+      }
+
+      const [{ stats, gameModeWithoutDuplicate: otherModes }, seasons] =
+        await Promise.all([
+          findStatsAndGamemode(player, gameMode, activeSeason),
+          participatedInSeason(player),
+        ]);
+
+      const modeRow = buildModeSelector(player, gameMode, activeSeason, otherModes);
+      const seasonRow = buildSeasonSelector(player, gameMode, activeSeason, seasons);
+      const profileRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setLabel("View on W3Champions")
+          .setStyle(ButtonStyle.Link)
+          .setURL(`https://www.w3champions.com/player/${encodeURIComponent(player)}`),
+      );
 
       if (stats.length === 0) {
-        return interaction.reply({
-          content: `No stats found for ${player} in ${GAMEMODES[gameMode.toString()]} mode.`,
-          ephemeral: true,
+        const modeLabel = GAMEMODES[gameMode] || `Mode ${gameMode}`;
+        const components = [modeRow, seasonRow, profileRow].filter(Boolean);
+        return interaction.editReply({
+          content: `No stats found for \`${player}\` in **${modeLabel}** (Season ${activeSeason}).`,
+          components,
         });
       }
 
-      if (gameMode === ONE_V_ONE_GAMEMODE) {
-        embed = await OneVOneEmbed(player, stats, indexLeague);
-      } else if (
-        [FOUR_V_FOUR_AT_GAMEMODE, MINIDOTA_AT_GAMEMODE].includes(gameMode)
-      ) {
-        embed = await atGamemodesEmbed(player, stats, indexLeague);
-      } else {
-        embed = await RestGamemodesEmbed(player, stats, indexLeague);
-      }
-      let seasons = await participatedInSeason(player);
+      const components = [modeRow, seasonRow, profileRow].filter(Boolean);
 
-      if (seasons.length > 25) {
-        seasons = seasons.slice(0, 25);
-      }
-
-      const selectorMode = new ActionRowBuilder().addComponents(
-        new StringSelectMenuBuilder()
-          .setCustomId(`stats_mode_${player}`)
-          .setPlaceholder(GAMEMODES[gameMode.toString()])
-          .addOptions(
-            gameModes.map((mode) => ({
-              label: GAMEMODES[mode.gameMode.toString()],
-              value: `${mode.gameMode.toString()}_${crypto.randomUUID()}`,
-            })),
-          ),
-      );
-
-      // const selectorSeason = new ActionRowBuilder().addComponents(
-      //   new StringSelectMenuBuilder()
-      //     .setCustomId(`season_${player}_${gameModeSelected}`)
-      //     .setPlaceholder(`Season ${process.env.SEASON}`)
-      //     .addOptions(
-      //       seasons.map((season) => ({
-      //         label: season.id.toString(),
-      //         value: `season_${season.id}_${crypto.randomUUID()}`,
-      //       }))
-      //     )
-      // );
-
-      if (gameModes.length === 0) {
-        return interaction.reply({
+      if (AT_MODES.has(gameMode)) {
+        const embed = await atGamemodesEmbed(player, stats, activeSeason);
+        return interaction.editReply({
           embeds: [embed],
+          components,
         });
       }
-      return interaction.reply({
-        embeds: [embed],
-        components: [selectorMode],
+
+      const image = await canvasStats(player, gameMode, stats, activeSeason);
+
+      return interaction.editReply({
+        files: [image],
+        components,
       });
     } catch (err) {
-      console.log(err);
+      console.log("Error executing /stats:", err);
+      const errorMsg =
+        "Something went wrong while fetching player stats. Please try again.";
+      if (interaction.deferred || interaction.replied) {
+        return interaction.editReply({ content: errorMsg, embeds: [], components: [] });
+      }
+      return interaction.reply({ content: errorMsg, ephemeral: true });
     }
   },
 };

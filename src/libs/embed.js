@@ -1,7 +1,80 @@
 const { EmbedBuilder } = require("discord.js");
 const { getLeagues } = require("../services/");
 const { displayWinrate, GAMEMODES } = require("./helper");
+const { getProfilePicture } = require("./profile-picture");
 const fetch = require("node-fetch").default;
+
+const STATS_EMBED_COLOR = "#8B5CF6";
+
+const RACE_NAMES = {
+  0: "Random",
+  1: "Human",
+  2: "Orc",
+  4: "Night Elf",
+  8: "Undead",
+};
+
+const LEAGUE_NAMES = {
+  0: "Grandmaster",
+  1: "Master",
+  2: "Adept",
+  3: "Diamond",
+  4: "Platinum",
+  5: "Gold",
+  6: "Silver",
+  7: "Bronze",
+  8: "Grass",
+};
+
+function formatStatBlock(entry) {
+  const lines = [`**MMR:** \`${entry.mmr ?? 0}\``];
+
+  const rankParts = [];
+  if (entry.leagueOrder !== undefined && LEAGUE_NAMES[entry.leagueOrder]) {
+    const div = entry.division ? ` ${entry.division}` : "";
+    rankParts.push(`${LEAGUE_NAMES[entry.leagueOrder]}${div}`);
+  }
+  if (Number.isFinite(entry.rank) && entry.rank > 0) {
+    rankParts.push(`#${entry.rank}`);
+  }
+  if (Number.isFinite(entry.quantile) && entry.quantile > 0) {
+    rankParts.push(`Top ${(entry.quantile * 100).toFixed(1)}%`);
+  }
+  if (rankParts.length > 0) {
+    lines.push(`**Rank:** \`${rankParts.join(" • ")}\``);
+  }
+
+  lines.push(
+    `**Winrate:** \`${displayWinrate(entry.winrate || 0)}\``,
+    `**W/L:** \`${entry.wins ?? 0}/${entry.losses ?? 0}\` (${entry.games ?? 0} games)`,
+  );
+
+  if (Number.isFinite(entry.rankingPoints) && entry.rankingPoints > 0) {
+    lines.push(`**RP:** \`${Math.round(entry.rankingPoints)}\``);
+  }
+
+  return lines.join("\n");
+}
+
+async function createBaseStatsEmbed(name, modeLabel, season) {
+  const embed = new EmbedBuilder()
+    .setTitle(name)
+    .setColor(STATS_EMBED_COLOR);
+
+  const subtitleParts = [];
+  if (modeLabel) subtitleParts.push(modeLabel);
+  if (season) subtitleParts.push(`Season ${season}`);
+  if (subtitleParts.length > 0) {
+    embed.setDescription(`**${subtitleParts.join("  •  ")}**`);
+  }
+
+  const avatarUrl = await getProfilePicture(name);
+  if (avatarUrl) {
+    embed.setThumbnail(avatarUrl);
+  }
+
+  return embed;
+}
 
 const emojiUnd = "<:Undead:771391362595160084>";
 const emojiOrc = "<:ORC:771391078833061948>";
@@ -28,240 +101,65 @@ const raceOfPicture = {
   race64: "STARTER",
 };
 
-async function OneVOneEmbed(name, races, indexLeague) {
-  try {
-    let embed = new EmbedBuilder();
-    embed.setTitle(name);
-    embed.setColor("#0099ff");
+async function OneVOneEmbed(name, races, season) {
+  const embed = await createBaseStatsEmbed(name, "1 VS 1", season);
 
-    let tag = name;
-    tag = tag.replace(/#/gi, "%23");
+  const sorted = [...races]
+    .filter((r) => RACE_NAMES[r.race] !== undefined)
+    .sort((a, b) => (b.games ?? 0) - (a.games ?? 0))
+    .slice(0, 25);
 
-    const response = await fetch(
-      `https://statistic-service.w3champions.com/api/personal-settings/${tag}`
-    );
-
-    const personalSettings = await response.json();
-
-    let image;
-
-    if (personalSettings.profilePicture.isClassic) {
-      image = `https://w3champions.wc3.tools/prod/integration/icons/raceAvatars/classic/${
-        raceOfPicture["race" + personalSettings.profilePicture.race]
-      }_${personalSettings.profilePicture.pictureId}.jpg`;
-    }
-    if (
-      raceOfPicture["race" + personalSettings.profilePicture.race] === "SPECIAL"
-    ) {
-      image = `https://w3champions.wc3.tools/prod/integration/icons/specialAvatars/SPECIAL_${personalSettings.profilePicture.pictureId}.jpg`;
-    }
-    if (
-      personalSettings.profilePicture.isClassic === false &&
-      raceOfPicture["race" + personalSettings.profilePicture.race] !== "SPECIAL"
-    ) {
-      image = `https://w3champions.wc3.tools/prod/integration/icons/raceAvatars/${
-        raceOfPicture["race" + personalSettings.profilePicture.race]
-      }_${personalSettings.profilePicture.pictureId}.jpg`;
-    }
-
-    embed.setThumbnail(image);
-
-    races.map((race) => {
-      if (race.race === 1) {
-        embed.addFields({
-          name: `Human`,
-          value: `**MMR:**\`${race.mmr}\`\n**Win rate:**\`${displayWinrate(
-            race.winrate
-          )}\`\n**W/L:**\`${race.wins}/${race.losses}\`\n**Games:**\`${
-            race.games
-          }\``,
-          inline: true,
-        });
-      }
-      if (race.race === 2) {
-        embed.addFields({
-          name: `Orc`,
-          value: `**MMR:**\`${race.mmr}\`\n**Win rate:**\`${displayWinrate(
-            race.winrate
-          )}\`\n**W/L:**\`${race.wins}/${race.losses}\`\n**Games:**\`${
-            race.games
-          }\``,
-          inline: true,
-        });
-      }
-      if (race.race === 4) {
-        embed.addFields({
-          name: `Night Elf`,
-          value: `**MMR:**\`${race.mmr}\`\n**Win rate:**\`${displayWinrate(
-            race.winrate
-          )}\`\n**W/L:**\`${race.wins}/${race.losses}\`\n**Games:**\`${
-            race.games
-          }\``,
-          inline: true,
-        });
-      }
-      if (race.race === 8) {
-        embed.addFields({
-          name: `Undead`,
-          value: `**MMR:**\`${race.mmr}\`\n**Win rate:**\`${displayWinrate(
-            race.winrate
-          )}\`\n**W/L:**\`${race.wins}/${race.losses}\`\n**Games:**\`${
-            race.games
-          }\``,
-          inline: true,
-        });
-      }
-      if (race.race === 0) {
-        embed.addFields({
-          name: `Random`,
-          value: `**MMR:**\`${race.mmr}\`\n**Win rate:**\`${displayWinrate(
-            race.winrate
-          )}\`\n**W/L:**\`${race.wins}/${race.losses}\`\n**Games:**\`${
-            race.games
-          }\``,
-          inline: true,
-        });
-      }
-    });
-
+  for (const race of sorted) {
     embed.addFields({
-      name: "View profile in w3champions",
-      value: `[Click here](https://www.w3champions.com/player/${tag})`,
+      name: RACE_NAMES[race.race],
+      value: formatStatBlock(race),
+      inline: true,
     });
-
-    return embed;
-  } catch (error) {
-    console.log(error);
-    return message.channel.send(
-      "This player has not played 1v1 games this season."
-    );
   }
+
+  return embed;
 }
 
-async function RestGamemodesEmbed(name, gameModes, indexLeague) {
-  try {
-    let embed = new EmbedBuilder();
-    embed.setTitle(name);
-    embed.setColor("#0099ff");
+async function RestGamemodesEmbed(name, gameModes, season) {
+  const firstMode = gameModes[0]?.gameMode?.toString();
+  const modeLabel = GAMEMODES[firstMode] || `Mode ${firstMode || ""}`.trim();
+  const embed = await createBaseStatsEmbed(name, modeLabel, season);
 
-    let tag = name;
-    tag = tag.replace(/#/gi, "%23");
-
-    const response = await fetch(
-      `https://statistic-service.w3champions.com/api/personal-settings/${tag}`
-    );
-
-    const personalSettings = await response.json();
-
-    let image;
-
-    if (personalSettings.profilePicture.isClassic) {
-      image = `https://w3champions.wc3.tools/prod/integration/icons/raceAvatars/classic/${
-        raceOfPicture["race" + personalSettings.profilePicture.race]
-      }_${personalSettings.profilePicture.pictureId}.jpg`;
-    }
-    if (
-      raceOfPicture["race" + personalSettings.profilePicture.race] === "SPECIAL"
-    ) {
-      image = `https://w3champions.wc3.tools/prod/integration/icons/specialAvatars/SPECIAL_${personalSettings.profilePicture.pictureId}.jpg`;
-    }
-    if (
-      personalSettings.profilePicture.isClassic === false &&
-      raceOfPicture["race" + personalSettings.profilePicture.race] !== "SPECIAL"
-    ) {
-      image = `https://w3champions.wc3.tools/prod/integration/icons/raceAvatars/${
-        raceOfPicture["race" + personalSettings.profilePicture.race]
-      }_${personalSettings.profilePicture.pictureId}.jpg`;
-    }
-    
-    embed.setThumbnail(image);
-
-    gameModes.map((gameMode) => {
-      embed.addFields({
-        name: GAMEMODES[gameMode.gameMode.toString()],
-        value: `**MMR:**\`${gameMode.mmr}\`\n**Win rate:**\`${displayWinrate(
-          gameMode.winrate
-        )}\`\n**W/L:**\`${gameMode.wins}/${gameMode.losses}\`\n**Games:**\`${
-          gameMode.games
-        }\``,
-        inline: true,
-      });
-    });
-
+  for (const gameMode of gameModes.slice(0, 25)) {
+    const label =
+      GAMEMODES[gameMode.gameMode?.toString()] || `Mode ${gameMode.gameMode}`;
     embed.addFields({
-      name: "View profile in w3champions",
-      value: `[Click here](https://www.w3champions.com/player/${tag})`,
+      name: label,
+      value: formatStatBlock(gameMode),
+      inline: true,
     });
-
-    return embed;
-  } catch (error) {
-    console.log(error);
-    return message.channel.send(
-      "This player has not played 1v1 games this season."
-    );
   }
+
+  return embed;
 }
 
-async function atGamemodesEmbed(name, atGameModes, indexLeague) {
-  try {
-    let embed = new EmbedBuilder();
-    embed.setTitle(name);
-    embed.setColor("#0099ff");
+async function atGamemodesEmbed(name, atGameModes, season) {
+  const firstMode = atGameModes[0]?.gameMode?.toString();
+  const modeLabel = GAMEMODES[firstMode] || "Arranged Team";
+  const embed = await createBaseStatsEmbed(name, modeLabel, season);
 
-    let tag = name;
-    tag = tag.replace(/#/gi, "%23");
+  const sorted = [...atGameModes]
+    .sort((a, b) => (b.games ?? 0) - (a.games ?? 0))
+    .slice(0, 25);
 
-    const response = await fetch(
-      `https://statistic-service.w3champions.com/api/personal-settings/${tag}`
-    );
-
-    const personalSettings = await response.json();
-
-    let image;
-
-    if (personalSettings.profilePicture.isClassic) {
-      image = `https://w3champions.wc3.tools/prod/integration/icons/raceAvatars/classic/${
-        raceOfPicture["race" + personalSettings.profilePicture.race]
-      }_${personalSettings.profilePicture.pictureId}.jpg`;
-    }
-    if (
-      raceOfPicture["race" + personalSettings.profilePicture.race] === "SPECIAL"
-    ) {
-      image = `https://w3champions.wc3.tools/prod/integration/icons/specialAvatars/SPECIAL_${personalSettings.profilePicture.pictureId}.jpg`;
-    }
-    if (
-      personalSettings.profilePicture.isClassic === false &&
-      raceOfPicture["race" + personalSettings.profilePicture.race] !== "SPECIAL"
-    ) {
-      image = `https://w3champions.wc3.tools/prod/integration/icons/raceAvatars/${
-        raceOfPicture["race" + personalSettings.profilePicture.race]
-      }_${personalSettings.profilePicture.pictureId}.jpg`;
-    }
-
-    embed.setThumbnail(image);
-
-    atGameModes.map((at) => {
-      embed.addFields({
-        name: at.playerIds.map((player) => player.name).join(),
-        value: `**MMR:**\`${at.mmr}\`\n**Win rate:**\`${displayWinrate(
-          at.winrate
-        )}\`\n**W/L:**\`${at.wins}/${at.losses}\`\n**Games:**\`${at.games}\``,
-        inline: true,
-      });
-    });
-
+  for (const at of sorted) {
+    const teamName = (at.playerIds || [])
+      .map((player) => player.name)
+      .filter(Boolean)
+      .join(", ");
     embed.addFields({
-      name: "View profile in w3champions",
-      value: `[Click here](https://www.w3champions.com/player/${tag})`,
+      name: teamName || "Team",
+      value: formatStatBlock(at),
+      inline: true,
     });
-
-    return embed;
-  } catch (error) {
-    console.log(error);
-    return message.channel.send(
-      "This player has not played 1v1 games this season."
-    );
   }
+
+  return embed;
 }
 
 const playerByName = async (name, stats, message, indexLeague) => {

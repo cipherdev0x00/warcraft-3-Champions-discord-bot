@@ -38,7 +38,7 @@ const data = new SlashCommandBuilder()
       .setName(name)
       .setDescription(description)
       .setAutocomplete(true)
-      .setRequired(required)
+      .setRequired(required),
   );
 });
 
@@ -54,6 +54,40 @@ const readSlot = (interaction, name) => {
   const value = interaction.options.getString(name);
   return isEmptySlot(value) ? null : value;
 };
+
+async function renderAndReply(interaction, allyHeroes, enemyHeroes) {
+  await interaction.deferReply();
+
+  try {
+    const [ally1, ally2, ally3] = allyHeroes;
+    const [enemy1, enemy2, enemy3] = enemyHeroes;
+
+    const stats = await getStatsHeros(
+      toApiId(ally1),
+      toApiId(ally2),
+      toApiId(ally3),
+      toApiId(enemy1),
+      toApiId(enemy2),
+      toApiId(enemy3),
+    );
+
+    const totalGames = (stats?.wins ?? 0) + (stats?.losses ?? 0);
+    if (!stats || totalGames === 0) {
+      return interaction.editReply("No stats found for this hero matchup.");
+    }
+
+    const image = await canvasHeroesStats(
+      [ally1.key, ally2.key, ally3.key],
+      [enemy1.key, enemy2.key, enemy3.key],
+      stats,
+    );
+
+    return interaction.editReply({ files: [image] });
+  } catch (error) {
+    console.log(error);
+    return interaction.editReply("Something went wrong while loading the stats.");
+  }
+}
 
 module.exports = {
   data,
@@ -104,11 +138,11 @@ module.exports = {
   async execute(interaction) {
     const allies = buildLineup(
       ALLY_OPTIONS,
-      ALLY_OPTIONS.map((name) => interaction.options.getString(name))
+      ALLY_OPTIONS.map((name) => interaction.options.getString(name)),
     );
     const enemies = buildLineup(
       ENEMY_OPTIONS,
-      ENEMY_OPTIONS.map((name) => interaction.options.getString(name))
+      ENEMY_OPTIONS.map((name) => interaction.options.getString(name)),
     );
 
     const errors = [...allies.errors, ...enemies.errors];
@@ -119,38 +153,6 @@ module.exports = {
       });
     }
 
-    // The API call and the canvas render can take longer than Discord's
-    // 3 second window, so acknowledge the interaction first.
-    await interaction.deferReply();
-
-    try {
-      const [ally1, ally2, ally3] = allies.heroes;
-      const [enemy1, enemy2, enemy3] = enemies.heroes;
-
-      const stats = await getStatsHeros(
-        toApiId(ally1),
-        toApiId(ally2),
-        toApiId(ally3),
-        toApiId(enemy1),
-        toApiId(enemy2),
-        toApiId(enemy3)
-      );
-
-      const totalGames = (stats?.wins ?? 0) + (stats?.losses ?? 0);
-      if (!stats || totalGames === 0) {
-        return interaction.editReply("stats not found");
-      }
-
-      const image = canvasHeroesStats(
-        [ally1.key, ally2.key, ally3.key],
-        [enemy1.key, enemy2.key, enemy3.key],
-        stats
-      );
-
-      return interaction.editReply({ files: [image] });
-    } catch (error) {
-      console.log(error);
-      return interaction.editReply("Something went wrong while loading the stats.");
-    }
+    return renderAndReply(interaction, allies.heroes, enemies.heroes);
   },
 };

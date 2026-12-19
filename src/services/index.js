@@ -107,11 +107,19 @@ const getPlayerByName = async (player, season) => {
 };
 
 async function participatedInSeason(player) {
-  const response = await fetch(
-    `https://statistic-service.w3champions.com/api/players/${player.replace("#", "%23")}`,
-  );
-  const data = await response.json();
-  return data.participatedInSeasons;
+  try {
+    const response = await fetch(
+      `https://statistic-service.w3champions.com/api/players/${encodeURIComponent(player)}`,
+    );
+    if (!response.ok) return [];
+    const data = await response.json();
+    return Array.isArray(data?.participatedInSeasons)
+      ? data.participatedInSeasons
+      : [];
+  } catch (err) {
+    console.log(err);
+    return [];
+  }
 }
 
 const getStatsGamemode = async (player, server) => {
@@ -182,10 +190,16 @@ const getLeagues = async () => {
 };
 
 const getStatsHeros = async (hero1, hero2, hero3, hero4, hero5, hero6) => {
-  const response = await fetch(
-    `https://statistic-service.w3champions.com/api/w3c-stats/heroes-winrate?first=${hero1}&second=${hero2}&third=${hero3}&opFirst=${hero4}&opSecond=${hero5}&opThird=${hero6}`,
-  );
-  return await response.json();
+  try {
+    const response = await fetch(
+      `https://statistic-service.w3champions.com/api/w3c-stats/heroes-winrate?first=${encodeURIComponent(hero1)}&second=${encodeURIComponent(hero2)}&third=${encodeURIComponent(hero3)}&opFirst=${encodeURIComponent(hero4)}&opSecond=${encodeURIComponent(hero5)}&opThird=${encodeURIComponent(hero6)}`,
+    );
+    if (!response.ok) return null;
+    return await response.json();
+  } catch (err) {
+    console.log("Failed to fetch hero stats:", err.message);
+    return null;
+  }
 };
 
 const W3C_API = "https://statistic-service.w3champions.com/api";
@@ -204,37 +218,158 @@ async function getSeasons() {
   return Array.from({ length: current }, (_, i) => current - i);
 }
 
-async function getScoreInSeason(playerOne, playerTwo, server, season) {
+const SCORE_PAGE_SIZE = 50;
+const SCORE_MAX_PAGES = 10;
+
+async function getScorePage(playerOne, playerTwo, server, season, offset = 0) {
   const response = await fetch(
-    `${W3C_API}/matches/search?playerId=${encodeURIComponent(playerOne)}&gateway=${server}&offset=0&opponentId=${encodeURIComponent(playerTwo)}&pageSize=50&gameMode=1&season=${season}`,
+    `${W3C_API}/matches/search?playerId=${encodeURIComponent(playerOne)}&gateway=${server}&offset=${offset}&opponentId=${encodeURIComponent(playerTwo)}&pageSize=${SCORE_PAGE_SIZE}&gameMode=1&season=${season}`,
   );
   if (!response.ok) return { matches: [], count: 0 };
   return await response.json();
 }
 
-// Matches between two players in the most recent season where they met.
-// The API needs a season, so seasons are checked newest first, a few at a
-// time in parallel, stopping at the first batch with matches.
+async function getScoreInSeason(playerOne, playerTwo, server, season) {
+  const firstPage = await getScorePage(playerOne, playerTwo, server, season, 0);
+  const firstMatches = Array.isArray(firstPage?.matches) ? firstPage.matches : [];
+  const totalCount = Number(firstPage?.count) || firstMatches.length;
+
+  if (totalCount <= firstMatches.length || firstMatches.length < SCORE_PAGE_SIZE) {
+    return { matches: firstMatches, count: totalCount, season };
+  }
+
+  const totalPages = Math.min(
+    Math.ceil(totalCount / SCORE_PAGE_SIZE),
+    SCORE_MAX_PAGES,
+  );
+  const offsets = [];
+  for (let page = 1; page < totalPages; page++) {
+    offsets.push(page * SCORE_PAGE_SIZE);
+  }
+
+  const remainingPages = await Promise.all(
+    offsets.map((offset) =>
+      getScorePage(playerOne, playerTwo, server, season, offset).catch((err) => {
+        console.log(err);
+        return { matches: [], count: 0 };
+      }),
+    ),
+  );
+
+  const allMatches = [
+    ...firstMatches,
+    ...remainingPages.flatMap((page) =>
+      Array.isArray(page?.matches) ? page.matches : [],
+    ),
+  ];
+
+  return { matches: allMatches, count: totalCount, season };
+}
+
+// Seasons where both players participated, newest first.
+// Falls back to all seasons if player metadata isn't available.
+async function getCommonSeasons(playerOne, playerTwo) {
+  const [seasonsOne, seasonsTwo] = await Promise.all([
+    participatedInSeason(playerOne),
+    participatedInSeason(playerTwo),
+  ]);
+
+  const idsOne = seasonsOne
+    .map((s) => (typeof s === "number" ? s : s?.id))
+    .filter(Number.isInteger);
+  const idsTwo = new Set(
+    seasonsTwo
+      .map((s) => (typeof s === "number" ? s : s?.id))
+      .filter(Number.isInteger),
+  );
+
+  const common = [...new Set(idsOne)]
+    .filter((id) => idsTwo.has(id))
+    .sort((a, b) => b - a);
+
+  if (common.length > 0) return common;
+  return await getSeasons();
+}
+
+// Matches between two players:
+// - seasonOption === "all": aggregates every common season.
+// - seasonOption === <number>: fetches that specific season.
+// - seasonOption === null: checks common seasons newest first in batches,
+//   stopping at the most recent season where they met.
 const SEASONS_PER_BATCH = 5;
 
-const getScore = async (playerOne, playerTwo, server = 20) => {
-  const seasons = await getSeasons();
+const getScore = async (
+  playerOne,
+  playerTwo,
+  server = 20,
+  seasonOption = null,
+) => {
+  const commonSeasons = await getCommonSeasons(playerOne, playerTwo);
 
-  for (let i = 0; i < seasons.length; i += SEASONS_PER_BATCH) {
-    const batch = seasons.slice(i, i + SEASONS_PER_BATCH);
+  if (seasonOption === "all") {
+    const allMatches = [];
+    for (let i = 0; i < commonSeasons.length; i += SEASONS_PER_BATCH) {
+      const batch = commonSeasons.slice(i, i + SEASONS_PER_BATCH);
+      const results = await Promise.all(
+        batch.map((season) =>
+          getScoreInSeason(playerOne, playerTwo, server, season).catch((err) => {
+            console.log(err);
+            return { matches: [], count: 0, season };
+          }),
+        ),
+      );
+      for (const res of results) {
+        if (res.matches?.length > 0) {
+          allMatches.push(...res.matches);
+        }
+      }
+    }
+
+    allMatches.sort((a, b) => {
+      const timeA = Date.parse(a.endTime || a.startTime || 0) || 0;
+      const timeB = Date.parse(b.endTime || b.startTime || 0) || 0;
+      return timeB - timeA;
+    });
+
+    return {
+      matches: allMatches,
+      count: allMatches.length,
+      season: "all",
+      commonSeasons,
+    };
+  }
+
+  if (seasonOption !== null && seasonOption !== undefined && seasonOption !== "") {
+    const parsedSeason = Number(seasonOption);
+    if (Number.isInteger(parsedSeason)) {
+      const res = await getScoreInSeason(
+        playerOne,
+        playerTwo,
+        server,
+        parsedSeason,
+      ).catch((err) => {
+        console.log(err);
+        return { matches: [], count: 0, season: parsedSeason };
+      });
+      return { ...res, commonSeasons };
+    }
+  }
+
+  for (let i = 0; i < commonSeasons.length; i += SEASONS_PER_BATCH) {
+    const batch = commonSeasons.slice(i, i + SEASONS_PER_BATCH);
     const results = await Promise.all(
       batch.map((season) =>
         getScoreInSeason(playerOne, playerTwo, server, season).catch((err) => {
           console.log(err);
-          return { matches: [], count: 0 };
+          return { matches: [], count: 0, season };
         }),
       ),
     );
     const found = results.find((data) => data.matches?.length > 0);
-    if (found) return found;
+    if (found) return { ...found, commonSeasons };
   }
 
-  return { matches: [], count: 0 };
+  return { matches: [], count: 0, season: null, commonSeasons };
 };
 
 module.exports = {
